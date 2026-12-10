@@ -9,13 +9,13 @@
 > the `.prov.json` is "done." **Storage deployment** (meeting with Jan, Wed) and
 > **slide/model hashing** (call with Jirka, Mon) are *next*, not this round.
 >
-> Status legend: ✅ confirmed, implement now · ⏳ needs one more confirmation.
+> Status legend: ✅ confirmed, implement now · ⏳ needs one more confirmation · 🚫 don't implement yet (deferred).
 
 ---
 
 ## The 13 notes
 
-### 1. "uppercase in prov types" ✅
+### 1. "uppercase in prov types" ✅ — implemented in provenance.py (Batch 1)
 - **Meaning:** CPM type names must be **PascalCase** — that's how they're defined in
   the namespace. The camelCase CPM terms are the only non-conforming `prov:type` values.
 - **Implement:**
@@ -29,7 +29,7 @@
 - **Related rule (from meeting):** only emit CPM terms that are *actually defined*
   in the namespace.
 
-### 2. "správný namespace uri → `https://www.commonprovenancemodel.org/ns/cpm#`" ✅
+### 2. "správný namespace uri → `https://www.commonprovenancemodel.org/ns/cpm#`" ✅ — implemented (common.py earlier + provenance.py Batch 1)
 - **Meaning:** **revises R1.** The correct namespace has `/ns/` in it.
 - **Implement:**
   - `PREFIX["cpm"]` + `NAMESPACE_URIS["cpm"]`: `…/cpm#` → `…/ns/cpm#` —
@@ -37,7 +37,7 @@
   - `cpm` entry in the [common.py](rationai/mlkit/provenance/common.py) prefix map
     (same change, so both builders agree).
 
-### 3. "ISO-IS-23494-2:2026 instead of metabundleSpecV" ✅
+### 3. "ISO-IS-23494-2:2026 instead of metabundleSpecV" ✅ — implemented in provenance.py (Batch 1)
 - **Meaning:** real value for `cpm:referencedMetaBundleSpecV` = the ISO/IEC 23494 CPM
   standard. Closes D-e.
 - **Implement:** `CPM_PLACEHOLDERS["cpm:referencedMetaBundleSpecV"]` =
@@ -46,17 +46,18 @@
 - **Minor confirm:** use Rudolf's exact string `ISO-IS-23494-2:2026`, or normalize to
   `ISO/IEC 23494-2:2026`?
 
-### 4. "folder = collection" ✅
+### 4. "folder = collection" ✅ — type change implemented in provenance.py (Batch 1); hadMember edges still deferred with #5
 - **Meaning:** run-output *folders* (`gen:output_*`, the `…/artifacts` ones) are
   `prov:Collection`; the files inside are their members.
 - **Implement:**
   - `output_props` non-model branch: `sosa:Sample` → `prov:Collection` —
     [provenance.py:287](provenance.py#L287) (duplicates at
     [provenance.py:619](provenance.py#L619), [provenance.py:918](provenance.py#L918)).
-  - Add `hadMember(folder, file)` edges — this is where `hadMember` comes in (note 5).
+  - `hadMember(folder, file)` edges — **deferred with note 5** (for now do the `prov:Collection` type change only, no membership edges).
 - **Confirm:** *replace* `sosa:Sample`, or keep both types?
 
-### 5. "add derived from (output derived or not from input)" ✅ (clarified by meeting)
+### 5. "add derived from (output derived or not from input)" 🚫 don't implement yet
+- **DEFERRED — do not implement this round.** The `hadMember` + `wasDerivedFrom(output, input)` rework below is parked. Note 4 for now only retypes the folder as `prov:Collection` (no membership edges).
 - **Meaning — the key clarification from the transcript.** The current
   `wasDerivedFrom(input_file, upstream_output_folder)` edge is a **misuse**: the file
   is not *derived from* the folder, it's *in* it. Split that one edge into two
@@ -80,7 +81,8 @@
   ([provenance.py:67](provenance.py#L67)). Confirm it's a no-op, or whether a
   `#`-less variant was seen somewhere.
 
-### 7. "if activity can run without existing entities then they are not used" ⏳
+### 7. "if activity can run without existing entities then they are not used" 🚫 don't implement yet
+- **DEFERRED — do not implement this round.** (The "only `used` what the run actually reads" rework is parked; the open question below is still needed whenever it's picked up.)
 - **Meaning:** fixes R15 over-approximation — only emit `used` for entities a run
   actually needs; drop config-URIs the run can execute without.
 - **Implement:** the input/`used` loop — [provenance.py:609-623](provenance.py#L609).
@@ -88,20 +90,20 @@
   (Šimon: *"how do we recognize when…"*). Need a decision on **how** to tell which
   config-URIs a run really reads — a producer list, or a coded heuristic.
 
-### 8. "add dataset entity, no backward connector yet" ✅
+### 8. "add dataset entity, no backward connector yet" ✅ — implemented in provenance.py (Batch 1)
 - **Meaning:** R15 under-approximation. Add the slide/dataset entity (a Collection),
   `used` by **Dataset Creation**. **No backwardConnector yet** (T14 still pending MOU).
 - **Implement:** new entity + one `used` edge on the input side of the chain.
 - **Confirm:** type it `prov:Collection` (consistent with note 4)? What URI/name for
   the slide set?
 
-### 9. "add any uri to gen prefix" ✅
+### 9. "add any uri to gen prefix" ✅ — implemented (common.py earlier + provenance.py Batch 1)
 - **Meaning:** R18. Give `gen:` a real absolute IRI ("any uri" = our pick).
 - **Implement:** `PREFIX["gen"]` + `NAMESPACE_URIS["gen"]`: `"gen/"` →
   e.g. `http://rationai.org/prov/gen#` (matches the mlkit base) —
   [provenance.py:65,73](provenance.py#L65) + common.py.
 
-### 10. "storage instead of blank prefix (do traversal information)" ✅
+### 10. "storage instead of blank prefix (do traversal information)" ✅ — implemented in provenance.py (Batch 1)
 - **Meaning:** R20. The main activity (the traversal anchor) uses `storage:` instead
   of `blank:`, so it's addressable in the CPM store.
 - **Implement:** `main_activity_id`: `blank:Run_…` → `storage:…` —
@@ -118,14 +120,14 @@
   forwardConnector + currentConnector**. Plain domain `gen:` entities
   (`gen:input_/output_/model_`) and agents (`gen:user_`) stay in `gen:`.
 
-### 12. "add external id" ✅ (clarified by meeting)
+### 12. "add external id" ✅ (clarified by meeting) — implemented in provenance.py (Batch 1)
 - **Meaning:** R21. `cpm:externalId` = the **MLflow URL** (artifact/run URI) — the
   value by which you can locate the object in MLflow or on the filesystem (*"the best
   and only option"*). `cpm:externalIdType` ≈ `"MLflow artifact URI"`.
 - **Implement:** **additive** — attach `cpm:externalId` + `cpm:externalIdType` on the
   run activities and the artefact entities, both builder paths. Keep the `gen:` names.
 
-### 13. "remove meta node" ✅ (confirmed by meeting)
+### 13. "remove meta node" ✅ (confirmed by meeting) — implemented in provenance.py (Batch 1)
 - **Meaning:** R22. Delete the `cpm:BundleMetadata` `meta:` entity **entirely**.
   Rudolf's reasons: `cpm:BundleMetadata` is an *undefined* term;
   `cpm:organization`-as-agent is undefined; the `gen:input_uris` **duplicate**
@@ -165,10 +167,19 @@
 ---
 
 ## Suggested implementation order
-- **Batch 1 (unambiguous — implement now):** 1, 2, 3, 4(+`hadMember`), 5, 8, 9, 10,
-  12, 13. Both builder paths + self-check, then regenerate and verify text-only.
-- **Batch 2 (after confirmations):** 7, 11 (+ whichever sub-confirms above are still
+- **Batch 1 — DONE 2026-10-22:** 1, 2, 3, 4 (type only), 8, 9, 10, 12, 13
+  implemented in provenance.py, both builder paths + self-check
+  (`python provenance.py --self-check` passes). Implementation decisions taken:
+  #8 dataset entity = `gen:dataset`, a `prov:Collection` over the chain's
+  external inputs, `used` by the main activity; #12 `cpm:externalId` = the
+  MLflow artifact URI on run activities + artifact entities (+ the dataset),
+  `cpm:externalIdType` = `"MLflow artifact URI"`; #4 replaced `sosa:Sample`
+  (not additive) on output folders only — input *files* stay `sosa:Sample`;
+  #10 added `storage` to `NAMESPACE_URIS` (the planned gotcha). Real-MLflow
+  regeneration into output6 pending (tool outage).
+- **Batch 2 (after confirmations):** 11 (+ whichever sub-confirms above are still
   open).
+- **Deferred (don't implement yet):** 5 (the `hadMember` + `wasDerivedFrom(output, input)` rework), 7 (the "only `used` what the run actually reads" rework).
 
 ## Verification (unchanged from last round)
 - `python provenance.py --self-check` (offline, stub-driven).

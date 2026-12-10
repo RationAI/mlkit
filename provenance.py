@@ -54,19 +54,19 @@ PREFIX = {
     "storage": "http://localhost:8083/api/v1/documents/",
     "meta": "http://localhost:8083/api/v1/documents/meta/",
     "schema": "https://schema.org/",
-    # R1: the CPM namespace is cpm#, per the knowledge base (KB rev. 9).
-    # The cpm-namespace-v1-0/ URI was never answered by the published namespace
-    # page (old finding D) and is not what the KB names.
-    "cpm": "https://www.commonprovenancemodel.org/cpm#",
+    # REVISION-2026-10-20 #2 (revises R1): the CPM namespace has /ns/ in it.
+    # Same value as the prefix map in rationai/mlkit/provenance/common.py.
+    "cpm": "https://www.commonprovenancemodel.org/ns/cpm#",
     "blank": "https://openprovenance.org/blank/",
     "xsd": "http://www.w3.org/2001/XMLSchema#",
-    "gen": "gen/",
+    # REVISION-2026-10-20 #9 (closed R18): gen: is now an absolute IRI.
+    "gen": "http://rationai.org/prov/gen#",
     "dct": "http://purl.org/dc/terms/",
     "prov": "http://www.w3.org/ns/prov#",
     "sosa": "http://www.w3.org/ns/sosa/",
     # R11 (D-c): params / environment payloads live as attributes under our own
     # namespace, not as minted prov:* terms. A local namespace for mlkit's own
-    # extensions (see R18: even "gen" is not an absolute IRI yet).
+    # extensions.
     "mlkit": "http://rationai.org/prov/mlkit#",
 }
 
@@ -74,34 +74,34 @@ PREFIX = {
 # rationai/provenance/provenance.py::prepare_document in RationAI/crc_ml-provenance)
 # Must stay a superset-equal of the prefixes actually used by the builders: the
 # prov package raises on an unregistered prefix, so anything that appears in an
-# identifier here (blank:, meta:, cpm:) has to be declared below too.
+# identifier here (storage:, gen:, cpm:) has to be declared below too.
 NAMESPACE_URIS = {
-    "gen": "gen/",
+    # REVISION-2026-10-20 #10: the main activity id moved from blank: to
+    # storage:, so storage must be registered here, not only in PREFIX.
+    "storage": "http://localhost:8083/api/v1/documents/",
+    "gen": "http://rationai.org/prov/gen#",
     "schema": "https://schema.org/",
     "prov": "http://www.w3.org/ns/prov#",
     "dct": "http://purl.org/dc/terms/",
     "sosa": "http://www.w3.org/ns/sosa/",
     "blank": "https://openprovenance.org/blank/",
     "meta": "http://localhost:8083/api/v1/documents/meta/",
-    # R1: same cpm# correction as in PREFIX above.
-    "cpm": "https://www.commonprovenancemodel.org/cpm#",
+    "cpm": "https://www.commonprovenancemodel.org/ns/cpm#",
     "xsd": "http://www.w3.org/2001/XMLSchema#",
     # R11 (D-c): matches PREFIX.
     "mlkit": "http://rationai.org/prov/mlkit#",
 }
 
-# TODO(prov-next-iteration): replace with the real values — PROV_TODO.md T3.
-# These are the two mandatory cpm:mainActivity attributes; the team agreed to
-# carry placeholders rather than block iteration on finalising them. Keep both
-# here so they are greppable and removable in a single edit.
-#   referencedMetaBundleSpecV (R4: correct spelling per KB) has no real source
-#   in the repo yet; a real value is ISO-[DOC_TYPE]-[PROJECT-CODE]-[PART]:[YEAR].
-#   referencedMetaBundleId is only a fallback: when the bundle's own meta
-#   entity is known, that id is used instead of the placeholder. (R5, P1: that
-#   value must become a full IRI typed xsd:anyURI, not a qualified name.)
+# The two mandatory cpm:mainActivity attributes.
+#   referencedMetaBundleSpecV = the ISO/IEC 23494 provenance standard
+#     (REVISION-2026-10-20 #3, value exactly as given by Rudolf; closes D-e).
+#   referencedMetaBundleId is still a placeholder: the bundle's own meta
+#     entity was removed (REVISION-2026-10-20 #13), so the real value comes
+#     later from the CPM store (R5 — a full IRI typed xsd:anyURI, not a
+#     qualified name).
 CPM_PLACEHOLDERS = {
     "cpm:referencedMetaBundleId": "TODO:referencedMetaBundleId",
-    "cpm:referencedMetaBundleSpecV": "TODO:referencedMetaBundleSpecV",
+    "cpm:referencedMetaBundleSpecV": "ISO-IS-23494-2:2026",
 }
 
 # CPM backbone terms, spelled exactly as the CPM namespace defines them. Checked
@@ -119,11 +119,13 @@ CPM_PLACEHOLDERS = {
 # mlkit, so only the sending half of the backbone exists in this bundle.
 # The "Specialized Forward Connector" mentioned in the meeting is a different
 # object and is deliberately not emitted (see forward_connector_id).
-CPM_CURRENT_CONNECTOR = "cpm:currentConnector"
-CPM_FORWARD_CONNECTOR = "cpm:forwardConnector"
+# REVISION-2026-10-20 #1: CPM type names are PascalCase, as the CPM namespace
+# defines them — the camelCase spellings were the only non-conforming types.
+CPM_CURRENT_CONNECTOR = "cpm:CurrentConnector"
+CPM_FORWARD_CONNECTOR = "cpm:ForwardConnector"
 # R3: the organisation that produced this bundle — required by CPM (KB B.6, F.3)
-# as a cpm:currentAgent, distinct from the individual `gen:user_*` agents.
-CPM_CURRENT_AGENT = "cpm:currentAgent"
+# as a cpm:CurrentAgent, distinct from the individual `gen:user_*` agents.
+CPM_CURRENT_AGENT = "cpm:CurrentAgent"
 
 # Type of the trained-model entity. `prov:Entity` is the built-in fallback so a
 # consumer that only resolves PROV types still sees an entity;
@@ -155,10 +157,8 @@ MODEL_ARTIFACT_HINTS = (
 MODEL_RUN_NAME_HINTS = ("train", "fit")
 
 
-def main_activity_props(
-    meta_id: str | None, has_parts: list[str]
-) -> dict[str, list[Any]]:
-    """Properties of cpm:mainActivity, shared by the JSON and diagram builders.
+def main_activity_props(has_parts: list[str]) -> dict[str, list[Any]]:
+    """Properties of cpm:MainActivity, shared by the JSON and diagram builders.
 
     Single source for the main activity's *attributes*. The relations that
     attach it to the chain (used / wasGeneratedBy on the connectors) are emitted
@@ -166,9 +166,11 @@ def main_activity_props(
     paths express a relation through different objects.
     """
     props: dict[str, list[Any]] = {
-        "prov:type": [_qn("cpm:mainActivity")],
+        "prov:type": [_qn("cpm:MainActivity")],
+        # REVISION-2026-10-20 #13: the meta-bundle entity was removed, so this
+        # stays the placeholder until the CPM store assigns the real id (R5).
         "cpm:referencedMetaBundleId": [
-            _qn(meta_id) if meta_id else CPM_PLACEHOLDERS["cpm:referencedMetaBundleId"]
+            CPM_PLACEHOLDERS["cpm:referencedMetaBundleId"]
         ],
         # R4: correct attribute name per KB was referencedMetaspectVersion.
         "cpm:referencedMetaBundleSpecV": [
@@ -181,8 +183,12 @@ def main_activity_props(
 
 
 def main_activity_id(root_id: str) -> str:
-    """The one construction site for the main activity identifier."""
-    return f"blank:Run_{root_id[:10]}"
+    """The one construction site for the main activity identifier.
+
+    REVISION-2026-10-20 #10: storage:, not blank: — the main activity is the
+    traversal anchor and must be addressable in the CPM store.
+    """
+    return f"storage:Run_{root_id[:10]}"
 
 
 def model_entity_id(run_id: str) -> str:
@@ -278,15 +284,25 @@ def output_props(
             "prov:type": [_qn(t) for t in MODEL_TYPES],
             "schema:name": [f"model of {name}"],
             "schema:url": [uri],
+            # REVISION-2026-10-20 #12: the MLflow artifact URI is the value by
+            # which the object can be located ("the best and only option").
+            "cpm:externalId": [uri],
+            "cpm:externalIdType": ["MLflow artifact URI"],
             "dct:description": [
                 f"Trained model produced by {name}" + (f" ({how})" if how else "")
             ],
         }
     return {
         "schema:name": [name],
-        "prov:type": [_qn("sosa:Sample")],
+        # REVISION-2026-10-20 #4: a run's output is its artifact *folder* —
+        # a prov:Collection of the files inside (membership edges deferred
+        # together with #5).
+        "prov:type": [_qn("prov:Collection")],
         "dct:description": [f"Output of {name}"],
         "schema:url": [uri],
+        # REVISION-2026-10-20 #12: as on the model branch.
+        "cpm:externalId": [uri],
+        "cpm:externalIdType": ["MLflow artifact URI"],
     }
 
 
@@ -582,6 +598,9 @@ def build_provenance(p: Probe, root_id: str, include_environment: bool = True) -
             "schema:name": [info["name"]],
             "schema:identifier": [run_id],
             "dct:description": [tags.get("mlflow.note.content", "")],
+            # REVISION-2026-10-20 #12: the run is located by its artifact URI.
+            "cpm:externalId": [info_.artifact_uri],
+            "cpm:externalIdType": ["MLflow artifact URI"],
             "mlkit:params": [
                 json.dumps(dict(run.data.params), ensure_ascii=False, sort_keys=True)
             ],
@@ -617,6 +636,9 @@ def build_provenance(p: Probe, root_id: str, include_environment: bool = True) -
                     "schema:name": [uri],
                     "schema:url": [uri],
                     "prov:type": [_qn("sosa:Sample")],
+                    # REVISION-2026-10-20 #12: located by its artifact URI.
+                    "cpm:externalId": [uri],
+                    "cpm:externalIdType": ["MLflow artifact URI"],
                 },
             )
             used[f"_:n{n}"] = {"prov:activity": act, "prov:entity": inp}
@@ -637,18 +659,9 @@ def build_provenance(p: Probe, root_id: str, include_environment: bool = True) -
                 }
                 n += 1
 
-    # bundle metadata for the root run
-    root = chain[root_id]
-    meta_id = f"meta:{root_id}"
-    entity[meta_id] = {
-        "prov:type": [_qn("cpm:BundleMetadata")],
-        "gen:run_name": [root["name"]],
-        "gen:output_name": [root["name"]],
-        "cpm:organization": ["RationAI"],
-        "gen:input_uris": [
-            json.dumps([u for _, _, u in root["inputs"]], ensure_ascii=False)
-        ],
-    }
+    # REVISION-2026-10-20 #13: the cpm:BundleMetadata "meta" entity was removed
+    # entirely — BundleMetadata is an undefined CPM term, organization-as-entity
+    # duplicated the org agent, and gen:input_uris duplicated the used edges.
 
     # ── CPM backbone over the chain (PROV_TODO.md T5 + T6) ──
     #
@@ -667,9 +680,7 @@ def build_provenance(p: Probe, root_id: str, include_environment: bool = True) -
     # activity is what the team is responsible for — the whole process — so that
     # the end of the chain (the trained model) can be referenced from it.
     main_act = main_activity_id(root_id)
-    activity[main_act] = main_activity_props(
-        meta_id, [f"gen:run_{rid}" for rid in chain]
-    )
+    activity[main_act] = main_activity_props([f"gen:run_{rid}" for rid in chain])
 
     # R3: cpm:currentAgent — the organisation that produced this bundle (KB
     # B.6, F.3). Distinct from the individual gen:user_* agents (run authors);
@@ -702,6 +713,20 @@ def build_provenance(p: Probe, root_id: str, include_environment: bool = True) -
             "prov:specificEntity": input_entity_id(uri),
             "prov:generalEntity": cur,
         }
+        n += 1
+
+    # REVISION-2026-10-20 #8: the dataset/slide collection this chain draws on —
+    # a prov:Collection of the external inputs (consistent with #4), used by the
+    # main activity. The backwardConnector that would tie it to the
+    # currentConnector is deliberately not emitted yet (MOU exchange pending).
+    if external_inputs:
+        entity["gen:dataset"] = {
+            "prov:type": [_qn("prov:Collection")],
+            "schema:name": ["Input dataset (slides/data) of the chain"],
+            "cpm:externalId": external_inputs,
+            "cpm:externalIdType": ["MLflow artifact URI"],
+        }
+        used[f"_:n{n}"] = {"prov:activity": main_act, "prov:entity": "gen:dataset"}
         n += 1
 
     # output side (T6): forward connector out of the main activity, standing for
@@ -859,6 +884,9 @@ def build_prov_document(
             "dct:description": (run.data.tags or {}).get("mlflow.note.content", ""),
             "prov:startTime": iso(info_.start_time),
             "prov:endTime": iso(info_.end_time),
+            # REVISION-2026-10-20 #12: matches the JSON path.
+            "cpm:externalId": info_.artifact_uri,
+            "cpm:externalIdType": "MLflow artifact URI",
             "mlkit:params": _truncate(
                 json.dumps(dict(run.data.params), ensure_ascii=False, sort_keys=True)
             ),
@@ -916,6 +944,9 @@ def build_prov_document(
                     "schema:url": uri,
                     # prov:type kept identical to the JSON path (sosa:Sample)
                     "prov:type": _qn_for(doc, "sosa:Sample"),
+                    # REVISION-2026-10-20 #12: matches the JSON path.
+                    "cpm:externalId": uri,
+                    "cpm:externalIdType": "MLflow artifact URI",
                 },
             )
             bndl.used(act, inp)
@@ -926,23 +957,8 @@ def build_prov_document(
                 derived.add((uri, up_id))
                 bndl.wasDerivedFrom(inp, out_of(up_id))
 
-    # ── CPM meta bundle over the chain (was JSON-only) ──
-    root = chain[root_id]
-    meta_id = f"meta:{root_id}"
-    meta_ent = bndl.entity(meta_id)
-    _add_attrs(
-        meta_ent,
-        doc,
-        {
-            "prov:type": [_qn("cpm:BundleMetadata")],
-            "gen:run_name": [root["name"]],
-            "gen:output_name": [root["name"]],
-            "cpm:organization": ["RationAI"],
-            "gen:input_uris": [
-                json.dumps([u for _, _, u in root["inputs"]], ensure_ascii=False)
-            ],
-        },
-    )
+    # REVISION-2026-10-20 #13: the cpm:BundleMetadata "meta" entity was removed,
+    # mirroring the JSON path — see there for the rationale.
 
     # ── CPM backbone over the chain (PROV_TODO.md T5 + T6) ──
     # Mirrors build_provenance(): the main activity is attached to the chain with
@@ -953,7 +969,7 @@ def build_prov_document(
     _add_attrs(
         main_act,
         doc,
-        main_activity_props(meta_id, [f"gen:run_{rid}" for rid in chain]),
+        main_activity_props([f"gen:run_{rid}" for rid in chain]),
     )
 
     # R3: cpm:currentAgent — the producing organisation (KB B.6), associated
@@ -981,6 +997,26 @@ def build_prov_document(
         bndl.used(main_act, cur)
         # R2 (KB B.3): domain entity is the specific one, connector the general.
         bndl.specializationOf(input_entity_id(uri), cur)
+
+    # REVISION-2026-10-20 #8: mirrors the JSON path — the dataset/slide
+    # collection, used by the main activity, no backwardConnector yet.
+    if external_inputs:
+        dataset = bndl.entity(
+            "gen:dataset",
+            other_attributes={
+                "schema:name": "Input dataset (slides/data) of the chain",
+                "cpm:externalIdType": "MLflow artifact URI",
+            },
+        )
+        _add_attrs(
+            dataset,
+            doc,
+            {
+                "prov:type": [_qn("prov:Collection")],
+                "cpm:externalId": external_inputs,
+            },
+        )
+        bndl.used(main_act, dataset)
 
     # output side (T6): a plain cpm:forwardConnector, deliberately not the
     # separate "Specialized Forward Connector" object
@@ -1238,6 +1274,8 @@ def self_check() -> int:
     } in b["wasGeneratedBy"].values(), "json: main activity generates no connector"
     assert b["entity"][fwd_id]["prov:type"] == [_qn(CPM_FORWARD_CONNECTOR)]
     assert b["entity"][cur_id]["prov:type"] == [_qn(CPM_CURRENT_CONNECTOR)]
+    # REVISION-2026-10-20 #1: CPM types are PascalCase everywhere
+    assert b["activity"][main_id]["prov:type"] == [_qn("cpm:MainActivity")]
     # R2: the DOMAIN entity is the specific one, the connector the general —
     # specializationOf(domain entity, connector). Flipped from the T5 direction.
     assert {
@@ -1269,8 +1307,27 @@ def self_check() -> int:
         "prov:entity": model_id,
         "prov:activity": f"gen:run_{rid_a}",
     } in b["wasGeneratedBy"].values(), "model entity not generated by the train run"
-    # upstream outputs stay plain dataset entities
-    assert b["entity"][f"gen:output_{rid_b}"]["prov:type"] == [_qn("sosa:Sample")]
+    # upstream outputs are run artifact folders — REVISION-2026-10-20 #4 types
+    # them prov:Collection (hadMember edges are deferred together with #5)
+    assert b["entity"][f"gen:output_{rid_b}"]["prov:type"] == [_qn("prov:Collection")]
+    # REVISION-2026-10-20 #12: every run activity and artifact entity carries
+    # cpm:externalId = its MLflow artifact URI
+    run_a_attrs = b["activity"][f"gen:run_{rid_a}"]
+    assert run_a_attrs["cpm:externalId"] == [f"mlflow-artifacts:/1/{rid_a}/artifacts"]
+    assert run_a_attrs["cpm:externalIdType"] == ["MLflow artifact URI"]
+    out_b_attrs = b["entity"][f"gen:output_{rid_b}"]
+    assert out_b_attrs["cpm:externalId"] == out_b_attrs["schema:url"]
+    assert out_b_attrs["cpm:externalIdType"] == ["MLflow artifact URI"]
+    inp_csv = "gen:input_" + slug(f"mlflow-artifacts:/1/{rid_b}/artifacts/dataset.csv")
+    assert b["entity"][inp_csv]["cpm:externalId"] == [
+        f"mlflow-artifacts:/1/{rid_b}/artifacts/dataset.csv"
+    ]
+    # REVISION-2026-10-20 #8: the dataset collection exists, used by the main
+    # activity, with no backwardConnector
+    assert b["entity"]["gen:dataset"]["prov:type"] == [_qn("prov:Collection")]
+    assert {"prov:activity": main_id, "prov:entity": "gen:dataset"} in b[
+        "used"
+    ].values(), "json: main activity does not use the dataset collection"
     # T5: hasPart spans the whole chain, not just the root run
     parts = [p["$"] for p in b["activity"][main_id]["dct:hasPart"]]
     assert parts == [f"gen:run_{rid}" for rid in (rid_a, rid_b, rid_c)], parts
@@ -1330,9 +1387,13 @@ def self_check() -> int:
     )
 
     # ── T4: the diagram/PROV-N path must carry the CPM nodes the JSON has ──
-    meta_id = f"meta:{rid_a}"
     assert main_id in ids, f"main activity {main_id} missing from prov document"
-    assert meta_id in ids, f"meta bundle {meta_id} missing from prov document"
+    # REVISION-2026-10-20 #13: the meta-bundle entity is gone from BOTH paths
+    assert "BundleMetadata" not in json.dumps(cpm), "meta entity crept back in"
+    assert not any(str(e).startswith("meta:") for e in ids), (
+        "diagram: meta entity crept back in"
+    )
+    assert "gen:dataset" in ids, "diagram: dataset collection missing"
     # R11: params live as a (truncated) mlkit:params attribute on the activity,
     # not as a gen:annotation_* entity anymore
     assert any(
@@ -1341,8 +1402,8 @@ def self_check() -> int:
     ), "diagram: activity missing mlkit:params"
     main_el = ids[main_id]
     assert any(
-        "mainActivity" in str(v) for v in main_el.get_attribute("prov:type") or []
-    ), "main activity untyped"
+        "MainActivity" in str(v) for v in main_el.get_attribute("prov:type") or []
+    ), "main activity untyped (REVISION-2026-10-20 #1: PascalCase)"
 
     # ── T3: both mandatory main-activity attributes present on BOTH paths ──
     for label, getter in (
@@ -1351,12 +1412,17 @@ def self_check() -> int:
     ):
         for key in CPM_PLACEHOLDERS:
             assert getter(key), f"{label}: main activity missing {key}"
-    assert b["activity"][main_id]["cpm:referencedMetaBundleId"] == [_qn(meta_id)], (
-        "json: referencedMetaBundleId should resolve to the real meta id"
-    )
+    assert b["activity"][main_id]["cpm:referencedMetaBundleId"] == [
+        CPM_PLACEHOLDERS["cpm:referencedMetaBundleId"]
+    ], "json: referencedMetaBundleId should be the placeholder (meta entity gone)"
+    # REVISION-2026-10-20 #3: SpecV is the ISO/IEC 23494 standard string
+    assert b["activity"][main_id]["cpm:referencedMetaBundleSpecV"] == [
+        "ISO-IS-23494-2:2026"
+    ]
 
     # ── T2a: one identifier scheme, one construction site ──
-    assert main_id == f"blank:Run_{rid_a[:10]}"
+    # REVISION-2026-10-20 #10: the main activity id moved to the storage prefix
+    assert main_id == f"storage:Run_{rid_a[:10]}"
     assert "TrainingRun_" not in json.dumps(cpm), "stale TrainingRun_ id spelling"
     # R4: the KB's spelling, not the misspelling T5 first shipped
     assert "referencedMetaspectVersion" not in json.dumps(cpm)
@@ -1366,9 +1432,9 @@ def self_check() -> int:
     assert cur_id in ids, "diagram: currentConnector missing"
     assert model_id in ids, "diagram: trained-model entity missing"
     assert any(
-        "forwardConnector" in str(v)
+        "ForwardConnector" in str(v)
         for v in ids[fwd_id].get_attribute("prov:type") or []
-    ), "diagram: forwardConnector untyped"
+    ), "diagram: forwardConnector untyped (REVISION-2026-10-20 #1: PascalCase)"
     assert any(
         "CreativeWork" in str(v) for v in ids[model_id].get_attribute("prov:type") or []
     ), "diagram: model entity untyped"
