@@ -150,6 +150,11 @@ class ProvenanceCallback(Callback):
             preprocessing pipeline.  When given, these are the authoritative
             splits: they are referenced (not copied) in provenance and no
             train/test split is recomputed.
+        input_weights: Where the model's pretrained/resumed weights came from —
+            a single source (path or ``mlflow-artifacts:/...`` URI) or a
+            ``name -> source`` mapping.  Cannot be auto-detected (the model
+            code is user code), so it is declared here and logged as the
+            ``input_weights`` tag for the chain builder to read.
         prov_prefixes: Optional override for PROV namespace prefixes.
     """
 
@@ -167,6 +172,7 @@ class ProvenanceCallback(Callback):
         register_optimizer: bool = True,
         register_scheduler: bool = True,
         split_uris: dict[str, str] | None = None,
+        input_weights: str | dict[str, str] | None = None,
         prov_prefixes: dict[str, str] | None = None,
     ) -> None:
         """Initialise the provenance callback.
@@ -199,6 +205,7 @@ class ProvenanceCallback(Callback):
         self.register_optimizer = register_optimizer
         self.register_scheduler = register_scheduler
         self.split_uris = split_uris
+        self.input_weights = input_weights
         self._prov_prefixes = prov_prefixes
 
         # Internal state (populated by on_fit_start or sibling callbacks)
@@ -381,10 +388,14 @@ class ProvenanceCallback(Callback):
             log.info(f"  [ProvenanceCallback] {detail}")
 
         if verification:
+            mtime_match = verification.get("file_mtimes_match")
             mlflow.log_params(
                 {
                     "dataset_verified": verification["verified"],
                     "dataset_file_sizes_match": bool(verification["file_sizes_match"]),
+                    "dataset_file_mtimes_match": (
+                        "unknown" if mtime_match is None else bool(mtime_match)
+                    ),
                     "dataset_files_missing": verification["files_missing"],
                     "dataset_files_total": verification["files_total"],
                 }
@@ -485,6 +496,33 @@ class ProvenanceCallback(Callback):
         tags["prov_start_time"] = datetime.now(UTC).isoformat()
         mlflow.set_tags(tags)
 
+    def _log_input_weights(self) -> None:
+        """Record declared input-weight provenance on the active run."""
+        if not self.input_weights:
+            return
+        if isinstance(self.input_weights, dict):
+            value = json.dumps(
+                {str(k): str(v) for k, v in self.input_weights.items()},
+                sort_keys=True,
+            )
+        else:
+            value = str(self.input_weights)
+        mlflow.set_tag("input_weights", value)
+        log.info("[ProvenanceCallback] input_weights: %s", value)
+
+    def _log_input_checkpoint(self, trainer: Any) -> None:
+        """Record the resume/inference checkpoint passed to the mlkit Trainer.
+
+        The Trainer stores the ``ckpt_path`` it received (before any
+        ``mlflow-artifacts:`` download) on ``_input_checkpoint``; this logs it
+        as the ``input_checkpoint`` tag.  No-op for raw ``pl.Trainer``.
+        """
+        ckpt = getattr(trainer, "_input_checkpoint", None)
+        if ckpt is None or not mlflow.active_run():
+            return
+        mlflow.set_tag("input_checkpoint", str(ckpt))
+        log.info("[ProvenanceCallback] input_checkpoint: %s", ckpt)
+
     def _log_env_snapshot(self) -> None:
         """Snapshot the python environment and log it as artifacts."""
         from rationai.mlkit.provenance.environment import snapshot_environment
@@ -533,6 +571,13 @@ class ProvenanceCallback(Callback):
         if seeds:
             mlflow.set_tags({f"seed_{k}": str(v) for k, v in seeds.items()})
 
+        # ── Code pin (git) as tags ──────────────────────────────
+        from rationai.mlkit.provenance.environment import detect_git
+
+        git = detect_git()
+        if git:
+            mlflow.set_tags({str(k): str(v) for k, v in git.items()})
+
         self._log_env_snapshot()
 
     # ── lightning hooks ───────────────────────────────────────
@@ -568,6 +613,11 @@ class ProvenanceCallback(Callback):
 
         # Ensure the MLFlowLogger has an active run before any fluent API calls
         self._ensure_active_run(trainer)
+
+        # Input-weight provenance: declared weights + the ckpt_path the
+        # (mlkit) Trainer received, independent of the sibling/fallback path.
+        self._log_input_weights()
+        self._log_input_checkpoint(trainer)
 
         # Check if sibling callbacks are present
         has_env = any(isinstance(cb, EnvironmentCallback) for cb in trainer.callbacks)

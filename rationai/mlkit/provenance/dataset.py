@@ -24,6 +24,10 @@ from rationai.mlkit.provenance.common import (
     typed_value,
 )
 
+# Tolerance (seconds) for mtime comparison — absorbs filesystem rounding and
+# sub-second clock differences without masking a real change.
+_MTIME_TOLERANCE_S = 1.0
+
 
 # ──────────────────────────────────────────────
 # PROV document builder
@@ -284,6 +288,7 @@ def verify_dataset(
         {
             "verified": bool,
             "file_sizes_match": bool | None,
+            "file_mtimes_match": bool | None,
             "files_missing": int,
             "files_total": int,
             "details": list[str],
@@ -297,6 +302,7 @@ def verify_dataset(
             "verified": False,
             "dataset_run_id": None,
             "file_sizes_match": None,
+            "file_mtimes_match": None,
             "files_missing": 0,
             "files_total": 0,
             "details": ["No manifest.csv found — skipping verification"],
@@ -316,9 +322,17 @@ def verify_manifest(
 ) -> dict[str, Any]:
     """Verify the current dataset against the registered version in MLflow.
 
+    Fingerprint is size + mtime (see plan): sizes are compared exactly, mtimes
+    within ``_MTIME_TOLERANCE_S``.  A mismatch on either means the file changed
+    since registration.
+
     Checks:
       1. Per-file sizes match (file-level integrity)
-      2. All WSI files exist on disk
+      2. Per-file mtimes match within tolerance (change detection)
+      3. All WSI files exist on disk
+
+    ``file_mtimes_match`` is None when the registered run has no mtime tag
+    (older registration) — verification then falls back to size-only.
 
     Returns a dict with verification results.
     """
@@ -326,6 +340,7 @@ def verify_manifest(
         "verified": False,
         "dataset_run_id": dataset_run_id,
         "file_sizes_match": None,
+        "file_mtimes_match": None,
         "files_missing": 0,
         "files_total": 0,
         "details": [],
@@ -342,19 +357,25 @@ def verify_manifest(
         reg_run = mlflow.get_run(dataset_run_id)
         reg_tags = reg_run.data.tags
         reg_file_sizes_str = reg_tags.get("file_sizes", "")
+        reg_file_mtimes_str = reg_tags.get("file_mtimes", "")
         reg_file_sizes = json.loads(reg_file_sizes_str) if reg_file_sizes_str else {}
+        reg_file_mtimes = json.loads(reg_file_mtimes_str) if reg_file_mtimes_str else {}
     except Exception as e:
         result["details"].append(f"Failed to fetch Dataset_Registry run: {e}")
         return result
 
     samples = load_manifest(manifest_path, data_root)
     curr_file_sizes: dict[str, int] = {}
+    curr_file_mtimes: dict[str, float] = {}
     for s in samples:
         basename = os.path.basename(s["path"])
         if os.path.isfile(s["path"]):
-            curr_file_sizes[basename] = os.stat(s["path"]).st_size
+            st = os.stat(s["path"])
+            curr_file_sizes[basename] = st.st_size
+            curr_file_mtimes[basename] = st.st_mtime
         else:
             curr_file_sizes[basename] = -1  # missing
+            curr_file_mtimes[basename] = -1  # missing
 
     manifest_match = set(curr_file_sizes) == set(reg_file_sizes)
     if not manifest_match:
@@ -379,6 +400,29 @@ def verify_manifest(
                 + ("…" if len(mismatched) > 5 else ""),
             )
 
+    # ── mtime comparison (None → registered run predates mtime capture) ──
+    if reg_file_mtimes:
+        mtimes_match = set(curr_file_mtimes) == set(reg_file_mtimes) and all(
+            abs(curr_file_mtimes.get(k, -1.0) - reg_file_mtimes[k])
+            <= _MTIME_TOLERANCE_S
+            for k in reg_file_mtimes
+        )
+        result["file_mtimes_match"] = mtimes_match
+        if not mtimes_match:
+            mismatched = [
+                name
+                for name in reg_file_mtimes
+                if abs(curr_file_mtimes.get(name, -1.0) - reg_file_mtimes[name])
+                > _MTIME_TOLERANCE_S
+            ]
+            if mismatched:
+                result["details"].append(
+                    f"File mtime mismatch on {len(mismatched)} file(s): "
+                    + ", ".join(sorted(mismatched)[:5])
+                    + ("…" if len(mismatched) > 5 else ""),
+                )
+    # else: file_mtimes_match stays None → size-only verification
+
     missing = sum(1 for s in samples if not os.path.isfile(s["path"]))
     result["files_total"] = len(samples)
     result["files_missing"] = missing
@@ -386,7 +430,9 @@ def verify_manifest(
     if missing > 0:
         result["details"].append(f"{missing}/{len(samples)} WSI files missing on disk")
 
-    result["verified"] = result["file_sizes_match"] and missing == 0
+    # mtime of None (unknown) is treated as "no extra signal", not a failure.
+    mtime_ok = result["file_mtimes_match"] in (True, None)
+    result["verified"] = result["file_sizes_match"] and mtime_ok and missing == 0
 
     if result["verified"]:
         result["details"].append("✅ Dataset verified — matches registered version")
@@ -397,7 +443,7 @@ def verify_manifest(
 
 
 # ──────────────────────────────────────────────
-# Hash-based registration (preferred)
+# Fingerprint-based registration (size + mtime)
 # ──────────────────────────────────────────────
 
 

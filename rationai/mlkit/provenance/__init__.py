@@ -23,7 +23,10 @@ from rationai.mlkit.provenance.environment import (
     capture_environment,
     log_environment,
 )
-from rationai.mlkit.provenance.log_provenance import log_provenance
+from rationai.mlkit.provenance.log_provenance import (
+    log_provenance,
+    track_provenance,
+)
 from rationai.mlkit.provenance.run import build_training_run_prov
 from rationai.mlkit.provenance.user import (
     build_user_prov,
@@ -40,5 +43,6 @@ __all__ = [
     "log_provenance",
     "register_dataset",
     "register_new_user",
+    "track_provenance",
     "verify_dataset",
 ]
