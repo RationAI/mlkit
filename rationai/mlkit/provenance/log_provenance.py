@@ -22,6 +22,7 @@ import logging
 import os
 import tempfile
 from datetime import UTC, datetime
+from functools import wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -570,3 +571,109 @@ def log_provenance(
         "stats": stats,
         "file_sizes": file_size_maps,
     }
+
+
+# ──────────────────────────────────────────────
+# Decorator: automatic provenance for step functions
+# ──────────────────────────────────────────────
+
+
+def _coerce_output(result: Any) -> pd.DataFrame | dict[str, pd.DataFrame] | None:
+    """Return *result* if it is a dataframe / dict-of-dataframes, else None."""
+    if isinstance(result, pd.DataFrame):
+        return result
+    if isinstance(result, dict) and result and all(
+        isinstance(v, pd.DataFrame) for v in result.values()
+    ):
+        return result
+    return None
+
+
+def _coerce_config(args: tuple, kwargs: dict) -> Any:
+    """First Hydra DictConfig among the call args (strong config signal)."""
+    for cand in (*args, *kwargs.values()):
+        if isinstance(cand, DictConfig):
+            return cand
+    return None
+
+
+def _collect_input_uris(args: tuple, kwargs: dict) -> list[str]:
+    """Upstream-artifact URIs found anywhere in the call arguments."""
+    found: set[str] = set()
+    _find_input_uris(list(args), found)
+    _find_input_uris(list(kwargs.values()), found)
+    return sorted(found)
+
+
+def track_provenance(
+    fn: Any = None,
+    *,
+    name: str | None = None,
+    version: str | None = None,
+    positive_label: str | None = None,
+    path_column: str | None = None,
+    label_column: str | None = None,
+    inputs: list[str] | None = None,
+    snapshot_env: bool = True,
+    extra: dict[str, Any] | None = None,
+) -> Any:
+    """Decorator that auto-calls :func:`log_provenance` around a pipeline step.
+
+    Use bare (``@track_provenance``) or with options
+    (``@track_provenance(name="tiles")``).  On each call it:
+
+    * runs the wrapped function and returns its result unchanged;
+    * treats the return value as the ``output`` (when it is a dataframe or a
+      dict of dataframes);
+    * picks up any ``mlflow-artifacts:/`` URIs in the arguments as upstream
+      ``inputs``;
+    * uses the function name (or *name*) as the output name;
+    * calls :func:`log_provenance` to record everything to the active run.
+
+    Provenance logging is best-effort: any failure is logged as a warning and
+    never prevents the wrapped function from returning.  Semantic roles
+    (which argument is a dataset vs a checkpoint) are not inferred — pass them
+    explicitly via *inputs* / *extra* when they matter.
+
+    Example::
+
+        @track_provenance(name="tiles")
+        def make_tiles(config, dataset_uri):
+            ...
+            return tile_df
+    """
+
+    def decorator(func: Any) -> Any:
+        @wraps(func)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            result = func(*args, **kwargs)
+            try:
+                output = _coerce_output(result)
+                config = _coerce_config(args, kwargs)
+                merged_inputs = sorted(set((inputs or []) + _collect_input_uris(args, kwargs)))
+                log_provenance(
+                    output=output,
+                    config=config,
+                    name=name or func.__name__,
+                    version=version,
+                    positive_label=positive_label,
+                    path_column=path_column,
+                    label_column=label_column,
+                    inputs=merged_inputs or None,
+                    snapshot_env=snapshot_env,
+                    extra=extra,
+                )
+            except Exception as e:
+                log.warning(
+                    "[track_provenance] %s: provenance logging failed: %s",
+                    func.__name__,
+                    e,
+                )
+            return result
+
+        return wrapper
+
+    # Allow bare ``@track_provenance`` (no parens).
+    if fn is not None:
+        return decorator(fn)
+    return decorator

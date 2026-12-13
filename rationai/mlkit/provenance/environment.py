@@ -218,6 +218,52 @@ def detect_seeds() -> dict[str, str]:
     return info
 
 
+def detect_git() -> dict[str, str]:
+    """Capture the code pin for the current run.
+
+    When the working directory is a git checkout, returns the commit, its
+    dirty state, and the branch.  Otherwise (e.g. code copied into a pod with
+    no ``.git``) falls back to the installed mlkit version and the entry
+    script name, so the run is still identifiable.
+
+    Never raises — any git failure degrades to the fallback.
+    """
+    import sys
+
+    def _git(*args: str) -> str | None:
+        try:
+            return subprocess.run(
+                ["git", *args],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=True,
+            ).stdout.strip()
+        except (subprocess.SubprocessError, OSError, FileNotFoundError):
+            return None
+
+    info: dict[str, str] = {}
+    commit = _git("rev-parse", "HEAD")
+    if commit:
+        info["git_commit"] = commit
+        info["git_dirty"] = "true" if (_git("status", "--porcelain") or "") else "false"
+        branch = _git("rev-parse", "--abbrev-ref", "HEAD")
+        if branch:
+            info["git_branch"] = branch
+        return info
+
+    # Fallback: cwd is not a git checkout.
+    try:
+        import importlib.metadata
+
+        info["mlkit_version"] = importlib.metadata.version("rationai-mlkit")
+    except Exception:
+        info["mlkit_version"] = "unknown"
+    if sys.argv and sys.argv[0]:
+        info["script_path"] = os.path.basename(sys.argv[0])
+    return info
+
+
 # ──────────────────────────────────────────────
 # Environment snapshot
 # ──────────────────────────────────────────────
@@ -342,10 +388,11 @@ def _detect_all_sections(
     result["image_libraries"] = _attempt(
         "Image library detection", detect_image_libraries, {}, strict
     )
+    result["git"] = _attempt("Git/code pin detection", detect_git, {}, strict)
 
 
 def _log_env_tags(result: dict[str, Any]) -> None:
-    """Set user/dataset/start-time tags on the active MLflow run."""
+    """Set user/dataset/start-time/git tags on the active MLflow run."""
     import mlflow
 
     from rationai.mlkit.provenance.dataset import lookup_dataset_run
@@ -361,6 +408,11 @@ def _log_env_tags(result: dict[str, Any]) -> None:
     dataset_run_id = lookup_dataset_run()
     if dataset_run_id:
         env_tags["dataset_run_id"] = dataset_run_id
+
+    # Code pin: git_commit/dirty/branch, or mlkit_version/script_path fallback.
+    git = result.get("git") or {}
+    for key, value in git.items():
+        env_tags[str(key)] = str(value)
 
     env_tags["prov_start_time"] = datetime.now(UTC).isoformat()
     mlflow.set_tags(env_tags)

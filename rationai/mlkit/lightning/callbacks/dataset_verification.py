@@ -127,11 +127,15 @@ class DatasetVerificationCallback(Callback):
 
         # ── Log verification results ────────────────────────────
         if mlflow.active_run():
+            mtime_match = verification.get("file_mtimes_match")
             mlflow.log_params(
                 {
                     "dataset_verified": verification["verified"],
                     "dataset_file_sizes_match": verification["file_sizes_match"]
                     is True,
+                    "dataset_file_mtimes_match": (
+                        "unknown" if mtime_match is None else mtime_match is True
+                    ),
                     "dataset_files_missing": verification["files_missing"],
                     "dataset_files_total": verification["files_total"],
                 }
